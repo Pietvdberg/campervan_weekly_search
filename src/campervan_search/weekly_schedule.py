@@ -1,15 +1,16 @@
-"""Select the UTC Thursday trigger corresponding to 15:00 Amsterdam,
-including DST.
-"""
+"""Map the weekly trigger to its Amsterdam reporting Thursday."""
 
 import json
 import os
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from campervan_search.state_store import api
 
 CRONS = ("0 13 * * 4", "0 14 * * 4")
+AMSTERDAM = ZoneInfo("Europe/Amsterdam")
+THURSDAY = 3
+MAX_SCHEDULE_DELAY = timedelta(hours=36)
 
 
 def scheduled_period(cron, now):
@@ -17,21 +18,19 @@ def scheduled_period(cron, now):
         raise ValueError("Schedule evaluation requires an aware timestamp")
     if cron not in CRONS:
         raise ValueError("Unknown production cron")
-    local = now.astimezone(ZoneInfo("Europe/Amsterdam"))
-    if local.weekday() != 3:
+    # GitHub can create Thursday's run on Friday. Attribute it to the
+    # most recent Amsterdam Thursday, but reject overly stale starts.
+    local = now.astimezone(AMSTERDAM)
+    thursday = local.date() - timedelta(days=(local.weekday() - THURSDAY) % 7)
+    intended = datetime.combine(thursday, time(15), AMSTERDAM).astimezone(
+        timezone.utc
+    )
+    delay = now.astimezone(timezone.utc) - intended
+    if not timedelta(0) <= delay <= MAX_SCHEDULE_DELAY:
         return None
-    intended = datetime.combine(
-        local.date(), time(15), ZoneInfo("Europe/Amsterdam")
-    )
-    expected_hour = intended.astimezone(timezone.utc).hour
-    # Use the triggering cron, not a narrow wall-clock window: delayed
-    # runners
-    # work.
-    return (
-        local.date().isoformat()
-        if int(cron.split()[1]) == expected_hour
-        else None
-    )
+    if int(cron.split()[1]) != intended.hour:
+        return None
+    return thursday.isoformat()
 
 
 def main():

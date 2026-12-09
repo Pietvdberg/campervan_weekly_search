@@ -277,6 +277,29 @@ class ScheduleTests(unittest.TestCase):
             other = next(cron for cron in CRONS if cron != expected)
             self.assertIsNone(scheduled_period(other, now))
 
+    def test_friday_starts_are_assigned_to_the_intended_thursday(self):
+        for created_at, expected, other, period in (
+            ("2026-12-04T08:12:00+00:00", CRONS[1], CRONS[0], "2026-12-03"),
+            ("2026-12-04T08:30:00+00:00", CRONS[1], CRONS[0], "2026-12-03"),
+            ("2026-07-03T08:30:00+00:00", CRONS[0], CRONS[1], "2026-07-02"),
+        ):
+            with self.subTest(created_at=created_at):
+                now = datetime.fromisoformat(created_at)
+                self.assertEqual(scheduled_period(expected, now), period)
+                self.assertIsNone(scheduled_period(other, now))
+
+    def test_window_excludes_early_and_excessively_late_starts(self):
+        for created_at, period in (
+            ("2026-12-03T13:59:59+00:00", None),
+            ("2026-12-03T14:00:00+00:00", "2026-12-03"),
+            ("2026-12-05T02:00:00+00:00", "2026-12-03"),
+            ("2026-12-05T02:00:01+00:00", None),
+            ("2026-12-07T08:30:00+00:00", None),
+        ):
+            with self.subTest(created_at=created_at):
+                now = datetime.fromisoformat(created_at)
+                self.assertEqual(scheduled_period(CRONS[1], now), period)
+
     def test_invalid_time_and_non_thursday_are_not_production_runs(self):
         self.assertIsNone(
             scheduled_period(
@@ -291,7 +314,7 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scheduled_period(CRONS[0], datetime(2026, 10, 22))
 
-    def plan(self, kind, event):
+    def plan(self, kind, event, created_at="2026-10-22T13:00:00Z"):
         from campervan_search import weekly_schedule
 
         class Clock(datetime):
@@ -321,7 +344,7 @@ class ScheduleTests(unittest.TestCase):
                 patch.object(
                     weekly_schedule,
                     "api",
-                    return_value={"created_at": "2026-10-22T13:00:00Z"},
+                    return_value={"created_at": created_at},
                 ),
             ):
                 weekly_schedule.main()
@@ -336,6 +359,18 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(
             self.plan("schedule", {"schedule": CRONS[0]}),
             {"enabled": "true", "mode": "production", "period": "2026-10-22"},
+        )
+
+    def test_scheduled_event_with_friday_run_timestamp_enables_production(
+        self,
+    ):
+        self.assertEqual(
+            self.plan(
+                "schedule",
+                {"schedule": CRONS[1]},
+                created_at="2026-12-04T08:30:00Z",
+            ),
+            {"enabled": "true", "mode": "production", "period": "2026-12-03"},
         )
 
     def test_other_dst_trigger_disables_delivery(self):
